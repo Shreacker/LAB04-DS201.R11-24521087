@@ -85,7 +85,8 @@ class Vocab:
     def encode_sentence(self, sentence: str, language: str) -> torch.Tensor:
         """ Turn a sentence into a vector of indices and a sentence length """
         tokens = self.preprocess_sentence(sentence)
-        stoi = self.src_itos if language == self.src_language else self.tgt_stoi
+        ###
+        stoi = self.src_stoi if language == self.src_language else self.tgt_stoi
         vec = [stoi[token] if token in stoi else self.unk_idx for token in tokens]
         vec = [self.bos_idx] + vec + [self.eos_idx]
         vec = torch.Tensor(vec).long()
@@ -97,7 +98,8 @@ class Vocab:
         sentences = []
         itos = self.src_itos if language == self.src_language else self.tgt_itos
         for sentence_ids in sentences_ids:
-            words = [itos[idx] for idx in sentence_ids if idx not in self.specials]
+            ###
+            words = [itos[idx] for idx in sentence_ids if idx not in (self.pad_idx, self.bos_idx, self.eos_idx, self.unk_idx)]
             sentence = " ".join(words)
             sentences.append(sentence)
 
