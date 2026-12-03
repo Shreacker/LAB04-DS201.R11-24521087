@@ -61,6 +61,7 @@ class Seq2seqLSTM(nn.Module):
 
     def forward(self, x: torch.Tensor, y: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         self.train()
+        
         embedded_x = self.src_embedding(x)
         bs, l, dim = embedded_x.shape
         
@@ -77,17 +78,17 @@ class Seq2seqLSTM(nn.Module):
         _, tgt_len = y.shape
         dec_hidden_state = torch.zeros((self.n_decoder, bs, 2*dim)).to(x.device)
         logits = []
-        for ith in range(tgt_len):
+
+        for ith in range(tgt_len - 1):
             y_ith = y[:, ith].unsqueeze(-1)
             dec_hidden_state = self.forward_step(y_ith, enc_hidden_states, dec_hidden_state)
             # get the last hidden states
             last_hidden_states = dec_hidden_state[-1] # (bs, dim)
             logit = self.output_head(last_hidden_states)
             logits.append(logit.unsqueeze(1))
-        
+
         logits = torch.cat(logits, dim=1)
-        
-        loss = self.loss(logits.reshape(-1, self.vocab.total_tgt_tokens), y.reshape(-1, ))
+        loss = self.loss(logits.reshape(-1, self.vocab.total_tgt_tokens), y[:, 1:].reshape(-1, ))
 
         return loss
     
@@ -120,8 +121,9 @@ class Seq2seqLSTM(nn.Module):
 
         return dec_hidden_state.contiguous()
 
-    def predict(self, x: torch.Tensor):
+    def predict(self, x: torch.Tensor, max_len: int = 100):
         self.eval()
+
         embedded_x = self.src_embedding(x)
         bs, l, _ = embedded_x.shape
         
@@ -135,24 +137,23 @@ class Seq2seqLSTM(nn.Module):
         enc_hidden_states: torch.Tensor = torch.cat(hidden_states, dim=2) # (layers, bs, l, 2*dim)
         enc_hidden_states = enc_hidden_states[:self.n_decoder]
         y_ith = torch.zeros(bs, ).fill_(self.vocab.bos_idx).long().to(x.device) # (bs, 1)
-        ###
         dec_hidden_state = torch.zeros((self.n_decoder, bs, enc_hidden_states.shape[-1])).to(x.device)
-        mark_eos = torch.zeros_like(y_ith).bool()
+        finished = torch.zeros_like(y_ith).bool()
+        
         outputs = []
-        while True:
-            ###
+        for _ in range(max_len):
             dec_hidden_state = self.forward_step(y_ith.unsqueeze(-1), enc_hidden_states, dec_hidden_state)
             # get the last hidden states
             last_hidden_states = dec_hidden_state[-1] # (bs, dim)
             logit = self.output_head(last_hidden_states)
-            
-            y_ith = logit.argmax(dim=-1).long() # (bs, )
-            mark_eos = (y_ith == self.vocab.eos_idx)
-            
-            if all(mark_eos.tolist()):
-                break
 
+            y_ith = logit.argmax(dim=-1).long() # (bs, )
+            y_ith = y_ith.masked_fill(finished, self.vocab.pad_idx)
             outputs.append(y_ith.unsqueeze(-1))
+            finished = finished | (y_ith == self.vocab.eos_idx)
+
+            if finished.all():
+                break
 
         outputs = torch.cat(outputs, dim=-1)
         

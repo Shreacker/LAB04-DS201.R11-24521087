@@ -55,7 +55,6 @@ class Seq2seqLSTM(nn.Module):
         )
         self.loss = nn.CrossEntropyLoss(ignore_index=vocab.pad_idx)
 
-    ###
     def encode(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         embedded_x = self.src_embedding(x)
         bs = embedded_x.shape[0]
@@ -65,23 +64,23 @@ class Seq2seqLSTM(nn.Module):
         return h[:self.n_decoder].contiguous(), c[:self.n_decoder].contiguous()
 
     def forward(self, x: torch.Tensor, y: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        ###
         self.train()
+
         h, c = self.encode(x)
         _, tgt_len = y.shape
         logits = []
-        for ith in range(tgt_len):
+
+        for ith in range(tgt_len - 1):
             y_ith = y[:, ith].unsqueeze(-1)
             h, c = self.forward_step(y_ith, h, c)
             logit = self.output_head(h[-1])
             logits.append(logit.unsqueeze(1))
 
         logits = torch.cat(logits, dim=1)
-        loss = self.loss(logits.reshape(-1, self.vocab.total_tgt_tokens), y.reshape(-1, ))
+        loss = self.loss(logits.reshape(-1, self.vocab.total_tgt_tokens), y[:, 1:].reshape(-1, ))
 
         return loss
 
-    ###
     def forward_step(
             self,
             input_ids: torch.Tensor,
@@ -92,24 +91,26 @@ class Seq2seqLSTM(nn.Module):
         _, (h, c) = self.decoder(embedded_input, (h, c))
         return h.contiguous(), c.contiguous()
 
-    ###
-    def predict(self, x: torch.Tensor):
+    def predict(self, x: torch.Tensor, max_len: int = 100):
         self.eval()
+        
         h, c = self.encode(x)
         bs = x.shape[0]
         y_ith = torch.zeros(bs, ).fill_(self.vocab.bos_idx).long().to(x.device)
+        finished = torch.zeros_like(y_ith).bool()
+        
         outputs = []
-        while True:
+        for _ in range(max_len):
             h, c = self.forward_step(y_ith.unsqueeze(-1), h, c)
             logit = self.output_head(h[-1])
 
             y_ith = logit.argmax(dim=-1).long()
-            mark_eos = (y_ith == self.vocab.eos_idx)
-
-            if all(mark_eos.tolist()):
-                break
-
+            y_ith = y_ith.masked_fill(finished, self.vocab.pad_idx)
             outputs.append(y_ith.unsqueeze(-1))
+            finished = finished | (y_ith == self.vocab.eos_idx)
+
+            if finished.all():
+                break
 
         outputs = torch.cat(outputs, dim=-1)
 
