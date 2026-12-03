@@ -8,7 +8,7 @@ import torch
 from shutil import copyfile
 from tqdm import tqdm
 from rouge_score.rouge_scorer import RougeScorer
-from bleu import list_bleu
+from nltk.translate.bleu_score import sentence_bleu, SmoothingFunction
 
 from data_utils.vocab import Vocab
 from data_utils.dataset import PhoMTDataset, collate_fn
@@ -19,7 +19,7 @@ device = "cuda" if torch.cuda.is_available() else "cpu"
 scorers = {
     "rouge": RougeScorer(["rougeL"]).score,
     # "meteor": pymeteor.meteor,
-    "bleu": list_bleu
+    "bleu": lambda refer, hypo: sentence_bleu([refer.split()], hypo.split(), smoothing_function=SmoothingFunction().method1)
 }
 
 def train(epoch: int, model: nn.Module, dataloader: DataLoader, optim: torch.optim.Optimizer):
@@ -46,12 +46,18 @@ def train(epoch: int, model: nn.Module, dataloader: DataLoader, optim: torch.opt
 
 def compute_scores(refer: str, hypo: str) -> dict:
     scores = {
-        "rouge-L": scorers["rouge"](refer, hypo).fmeasure,
-        "meteor": scorers["meteor"](refer, hypo),
-        "blue": scorers["bleu"]([refer], hypo)
+        "rouge-L": scorers["rouge"](refer, hypo)["rougeL"].fmeasure,
+        "bleu": scorers["bleu"](refer, hypo)
     }
 
     return scores
+
+###
+def average_scores(results: list) -> dict:
+    return {
+        name: sum(result["scores"][name] for result in results) / len(results)
+        for name in results[0]["scores"]
+    }
 
 def evaluate_metrics(epoch: int, model: nn.Module, dataloader: DataLoader) -> dict:
     model.eval()
@@ -126,6 +132,7 @@ def main(
     learning_rate = 0.01
     allowed_patience = 5
     best_score = 0
+    patience = 0
 
     model = Seq2seqLSTM(
         d_model=d_model,
@@ -140,7 +147,7 @@ def main(
         train(epoch, model, train_dataloader, optim)
         # val scores
         results = evaluate_metrics(epoch, model, dev_dataloader)
-        scores = results["scores"]
+        scores = average_scores(results)
         print(f"Dev scores: {scores}")
         score = scores[score_name]
 
@@ -178,7 +185,7 @@ def main(
         epoch += 1
 
     results = evaluate_metrics(epoch, model, test_dataloader)
-    scores = results["scores"]
+    scores = average_scores(results)
     print(f"Test scores: {scores}")
 
 if __name__ == "__main__":
